@@ -1,4 +1,4 @@
-import type { Player, PlayerProjection, PlayerRatings } from "@/lib/types";
+import type { GameResult, Player, PlayerProjection, PlayerRatings, ScheduledGame, Standing, Team } from "@/lib/types";
 
 const ratingWeights: Record<keyof PlayerRatings, number> = {
   finishing: 0.13,
@@ -33,4 +33,93 @@ export function projectPlayer(player: Player): PlayerProjection {
     confidence,
     explanation: `${player.age}-year-old ${player.archetype}: ${direction} reflects age, skill profile, remaining potential, and uncertainty—not a guaranteed outcome.`,
   };
+}
+
+function randomFromSeed(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state += 0x6d2b79f5;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+function normal(random: () => number) {
+  const first = Math.max(random(), Number.EPSILON);
+  const second = random();
+  return Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * second);
+}
+
+export function teamProfile(team: Team) {
+  const rotation = [...team.roster].sort((a, b) => overall(b) - overall(a)).slice(0, 10);
+  const weighted = rotation.map((player, index) => ({ player, weight: index < 5 ? 1 : 0.45 }));
+  const weightTotal = weighted.reduce((total, entry) => total + entry.weight, 0);
+  const average = (key: keyof PlayerRatings) => weighted.reduce((total, entry) => total + entry.player.ratings[key] * entry.weight, 0) / weightTotal;
+  return {
+    offense: average("finishing") * 0.24 + average("shooting") * 0.36 + average("playmaking") * 0.28 + average("athleticism") * 0.12,
+    defense: average("perimeterDefense") * 0.42 + average("interiorDefense") * 0.28 + average("rebounding") * 0.18 + average("athleticism") * 0.12,
+    depth: rotation.length / 10,
+  };
+}
+
+export function createSeasonSchedule(teams: Team[]): ScheduledGame[] {
+  if (teams.length < 2 || teams.length % 2) throw new Error("Season scheduling requires an even number of teams.");
+  const games: ScheduledGame[] = [];
+  const addGame = (homeTeamId: string, awayTeamId: string, week: number) => games.push({ id: `${week}-${homeTeamId}-${awayTeamId}-${games.length}`, homeTeamId, awayTeamId, week });
+
+  // Every pair plays home-and-away (58 games each in a 30-team league).
+  for (let first = 0; first < teams.length; first += 1) {
+    for (let second = first + 1; second < teams.length; second += 1) {
+      addGame(teams[first].id, teams[second].id, (first + second) % 24);
+      addGame(teams[second].id, teams[first].id, (first * 3 + second) % 24);
+    }
+  }
+
+  // Twenty-four added round-robin rounds create exactly 82 games per team.
+  const wheel = teams.map((team) => team.id);
+  for (let round = 0; round < 24; round += 1) {
+    for (let index = 0; index < wheel.length / 2; index += 1) {
+      const left = wheel[index];
+      const right = wheel[wheel.length - 1 - index];
+      addGame((round + index) % 2 ? left : right, (round + index) % 2 ? right : left, round);
+    }
+    wheel.splice(1, 0, wheel.pop()!);
+  }
+  return games;
+}
+
+export function simulateGame(game: ScheduledGame, teamsById: Map<string, Team>, seed: number): GameResult {
+  const home = teamsById.get(game.homeTeamId);
+  const away = teamsById.get(game.awayTeamId);
+  if (!home || !away) throw new Error("Game references an unknown team.");
+  const homeProfile = teamProfile(home);
+  const awayProfile = teamProfile(away);
+  const advantage = (homeProfile.offense - awayProfile.defense) - (awayProfile.offense - homeProfile.defense) + 2.4;
+  const homeWinProbability = 1 / (1 + Math.exp(-advantage / 8));
+  const random = randomFromSeed(seed);
+  const margin = advantage * 0.7 + normal(random) * 11;
+  const pace = 108 + normal(random) * 5;
+  let homeScore = Math.max(70, Math.round(pace + margin / 2));
+  let awayScore = Math.max(70, Math.round(pace - margin / 2));
+  const homeWins = homeScore === awayScore ? random() < homeWinProbability : homeScore > awayScore;
+  if (homeWins && homeScore <= awayScore) homeScore = awayScore + 1;
+  if (!homeWins && awayScore <= homeScore) awayScore = homeScore + 1;
+  return { ...game, homeScore, awayScore, winnerTeamId: homeWins ? home.id : away.id, homeWinProbability: Math.round(homeWinProbability * 1000) / 1000 };
+}
+
+export function simulateSeason(teams: Team[], seed = 27) {
+  const teamsById = new Map(teams.map((team) => [team.id, team]));
+  const schedule = createSeasonSchedule(teams);
+  const standings = new Map<string, Standing>(teams.map((team) => [team.id, { teamId: team.id, wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0 }]));
+  const results = schedule.map((game, index) => simulateGame(game, teamsById, seed + index * 7_919));
+  for (const result of results) {
+    const home = standings.get(result.homeTeamId)!;
+    const away = standings.get(result.awayTeamId)!;
+    home.pointsFor += result.homeScore; home.pointsAgainst += result.awayScore;
+    away.pointsFor += result.awayScore; away.pointsAgainst += result.homeScore;
+    if (result.winnerTeamId === home.teamId) { home.wins += 1; away.losses += 1; } else { away.wins += 1; home.losses += 1; }
+  }
+  return { results, standings: [...standings.values()].sort((left, right) => right.wins - left.wins || (right.pointsFor - right.pointsAgainst) - (left.pointsFor - left.pointsAgainst)) };
 }

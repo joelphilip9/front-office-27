@@ -50,3 +50,25 @@ export type PlayerProjection = {
   confidence: "high" | "medium" | "low";
   explanation: string;
 };
+
+export type ScheduledGame = {
+  id: string;
+  homeTeamId: string;
+  awayTeamId: string;
+  week: number;
+};
+
+export type GameResult = ScheduledGame & {
+  homeScore: number;
+  awayScore: number;
+  winnerTeamId: string;
+  homeWinProbability: number;
+};
+
+export type Standing = {
+  teamId: string;
+  wins: number;
+  losses: number;
+  pointsFor: number;
+  pointsAgainst: number;
+};
