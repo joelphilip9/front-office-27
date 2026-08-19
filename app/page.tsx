@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import FranchiseSimulator from "@/components/FranchiseSimulator";
 import { projectPlayer } from "@/lib/simulation";
 import type { Player } from "@/lib/types";
 
@@ -17,7 +18,7 @@ export default function Home() {
     <main className="min-h-screen bg-[#090a0d] px-5 py-6 text-white sm:px-10 lg:px-14">
       <header className="mx-auto flex max-w-7xl items-center justify-between border-b border-white/10 pb-5">
         <div><p className="text-[11px] font-bold tracking-[0.22em] text-[#e7ff58]">BASKETBALL FRANCHISE SIMULATION</p><h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">FRONT OFFICE <span className="text-[#e7ff58]">27</span></h1></div>
-        <span className="rounded-full border border-[#e7ff58]/30 px-3 py-1.5 text-xs text-[#e7ff58]">Engine foundation · Phase 1</span>
+        <span className="rounded-full border border-[#e7ff58]/30 px-3 py-1.5 text-xs text-[#e7ff58]">Playable alpha · Season sim</span>
       </header>
 
       <section className="mx-auto grid max-w-7xl gap-8 py-14 lg:grid-cols-[1.1fr_.9fr] lg:py-20">
@@ -26,7 +27,8 @@ export default function Home() {
         </div>
         <aside className="border border-white/10 bg-[#111318] p-5 sm:p-7"><p className="text-xs font-bold tracking-[.16em] text-zinc-500">PLAYER MODEL / LIVE ENGINE CHECK</p><h3 className="mt-3 text-2xl font-bold">Age changes the outcome. It does not decide it.</h3><div className="mt-6 flex gap-2">{modelExamples.map((player, index) => <button key={player.id} onClick={() => setSelected(index)} className={`rounded-full px-3 py-2 text-xs font-semibold ${selected === index ? "bg-[#e7ff58] text-black" : "bg-white/7 text-zinc-400"}`}>{player.age}-year-old {player.position}</button>)}</div><div className="mt-7 border-t border-white/10 pt-6"><p className="text-sm font-bold">{modelExamples[selected].name}</p><p className="mt-4 text-5xl font-black">{projection.overall}<span className="ml-2 text-lg text-zinc-500">OVR</span></p><p className={`mt-3 text-sm font-bold ${projection.nextSeasonDelta >= 0 ? "text-[#e7ff58]" : "text-orange-300"}`}>{projection.nextSeasonDelta >= 0 ? "+" : ""}{projection.nextSeasonDelta} projected next-season change</p><p className="mt-4 text-sm leading-6 text-zinc-400">{projection.explanation}</p><p className="mt-4 text-xs text-zinc-600">Model confidence: {projection.confidence}</p></div></aside>
       </section>
-      <section className="mx-auto max-w-7xl border-t border-white/10 py-8 text-sm text-zinc-500"><span className="font-semibold text-zinc-300">Next:</span> roster data adapter → team valuation → game and season simulation → draft and free agency loop. Built by Joel Philip.</section>
+      <FranchiseSimulator />
+      <section className="mx-auto max-w-7xl border-t border-white/10 py-8 text-sm text-zinc-500"><span className="font-semibold text-zinc-300">Next:</span> saves → transactions → draft classes → multi-season player development. Built by Joel Philip.</section>
     </main>
   );
 }
