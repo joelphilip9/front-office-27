@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { buildFranchiseTeams } from "@/lib/franchise";
 import type { LeagueSnapshot } from "@/lib/league-data";
-import { overall, projectPlayer, simulateSeason, teamProfile } from "@/lib/simulation";
+import { advanceLeagueOneYear, overall, simulateSeason, teamProfile } from "@/lib/simulation";
 import type { Player, Team } from "@/lib/types";
 
 type RatingResponse = { profile?: { overall: number; notes: string[] }; error?: string };
@@ -18,6 +18,7 @@ export default function FranchiseSimulator() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [seasonSeed, setSeasonSeed] = useState(2027);
+  const [leagueYear, setLeagueYear] = useState(2026);
   const [season, setSeason] = useState<ReturnType<typeof simulateSeason> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -51,7 +52,17 @@ export default function FranchiseSimulator() {
 
   function runSeason() {
     if (teams.length < 2) return;
-    setSeason(simulateSeason(teams, seasonSeed));
+    setSeason(simulateSeason(teams, seasonSeed + leagueYear));
+  }
+
+  function advanceYear() {
+    if (!season || teams.length < 2) return;
+    const nextYear = leagueYear + 1;
+    const nextTeams = advanceLeagueOneYear(teams, seasonSeed + nextYear * 10_007);
+    setTeams(nextTeams);
+    setLeagueYear(nextYear);
+    setScouted(null);
+    setSeason(simulateSeason(nextTeams, seasonSeed + nextYear));
   }
 
   async function scout(player: Player) {
@@ -89,8 +100,10 @@ export default function FranchiseSimulator() {
             </select>
             <div className="mt-5 grid grid-cols-3 gap-px bg-white/10 text-center"><Metric label="OFF" value={Math.round(profile.offense)} /><Metric label="DEF" value={Math.round(profile.defense)} /><Metric label="DEPTH" value={`${Math.round(profile.depth * 100)}%`} /></div>
             <div className="mt-6 border-t border-white/10 pt-5"><p className="text-xs font-bold tracking-[.15em] text-zinc-500">SIMULATION CONTROL</p><label className="mt-3 block text-xs text-zinc-400" htmlFor="season-seed">Alternate-universe seed</label><input id="season-seed" min="1" max="999999" type="number" value={seasonSeed} onChange={(event) => setSeasonSeed(Number(event.target.value) || 2027)} className="mt-1 w-full border border-white/15 bg-[#090a0d] px-3 py-2.5 text-sm outline-none focus:border-[#e7ff58]" />
-              <button onClick={runSeason} className="mt-3 w-full bg-[#e7ff58] px-4 py-3 text-sm font-black text-black transition hover:bg-[#f1ff96]">SIMULATE 2026–27 SEASON →</button>
+              <button onClick={runSeason} className="mt-3 w-full bg-[#e7ff58] px-4 py-3 text-sm font-black text-black transition hover:bg-[#f1ff96]">SIMULATE {leagueYear}–{String(leagueYear + 1).slice(-2)} SEASON →</button>
               <p className="mt-3 text-xs leading-5 text-zinc-500">Same seed + same roster = same results. Change the seed to explore a new plausible timeline.</p>
+              {season && <button onClick={advanceYear} className="mt-3 w-full border border-white/20 px-4 py-3 text-sm font-bold text-white transition hover:border-[#e7ff58] hover:text-[#e7ff58]">ADVANCE TO {leagueYear + 1}–{String(leagueYear + 2).slice(-2)} →</button>}
+              {season && <p className="mt-2 text-xs leading-5 text-zinc-500">Advancing applies age, development, decline, contract expiry, and volatility before automatically simulating the next season.</p>}
             </div>
           </aside>
 

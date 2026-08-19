@@ -35,6 +35,33 @@ export function projectPlayer(player: Player): PlayerProjection {
   };
 }
 
+export function advanceLeagueOneYear(teams: Team[], seed: number): Team[] {
+  return teams.map((team, teamIndex) => ({
+    ...team,
+    roster: team.roster.map((player, playerIndex) => {
+      const random = randomFromSeed(seed + teamIndex * 9_973 + playerIndex * 521);
+      // The projection is a center of a range, not a fixed fate. Volatility
+      // creates different yet repeatable saves when the league seed changes.
+      const change = projectedChange(player) + normal(random) * (player.volatility / 14);
+      const changedRatings = Object.fromEntries(
+        Object.entries(player.ratings).map(([key, value]) => {
+          const agingWeight = key === "athleticism" && player.age >= 30 ? 1.35 : 1;
+          const adjustment = change * (0.7 + random() * 0.55) * agingWeight;
+          return [key, Math.max(35, Math.min(99, Math.round(value + adjustment)))];
+        }),
+      ) as PlayerRatings;
+      return {
+        ...player,
+        age: player.age + 1,
+        yearsPro: player.yearsPro + 1,
+        ratings: changedRatings,
+        potential: Math.max(overall({ ...player, ratings: changedRatings }), Math.min(99, player.potential + (player.age <= 23 ? 1 : 0))),
+        contractYears: Math.max(0, player.contractYears - 1),
+      };
+    }),
+  }));
+}
+
 function randomFromSeed(seed: number) {
   let state = seed >>> 0;
   return () => {
