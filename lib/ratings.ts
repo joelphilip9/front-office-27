@@ -1,5 +1,7 @@
 import type { PlayerRatings, Position } from "@/lib/types";
 
+export type SourcePosition = Position | "G" | "F";
+
 export type SeasonLine = {
   season: number; games: number; minutes: number; points: number; rebounds: number; assists: number; steals: number; blocks: number; fieldGoalPct: number; threePointPct: number; threePointAttempts: number; turnovers: number;
 };
@@ -8,15 +10,15 @@ export type PerformanceProfile = { ratings: PlayerRatings; overall: number; samp
 
 const clamp = (value: number) => Math.round(Math.min(99, Math.max(25, value)));
 
-function positionBaseline(position: Position) {
+function positionBaseline(position: SourcePosition) {
   if (position === "C") return { interior: 69, rebound: 72, perimeter: 48, athleticism: 66 };
   if (position === "PF") return { interior: 62, rebound: 66, perimeter: 58, athleticism: 69 };
-  if (position === "SF") return { interior: 55, rebound: 58, perimeter: 65, athleticism: 72 };
+  if (position === "SF" || position === "F") return { interior: 55, rebound: 58, perimeter: 65, athleticism: 72 };
   if (position === "SG") return { interior: 43, rebound: 48, perimeter: 67, athleticism: 73 };
   return { interior: 38, rebound: 42, perimeter: 65, athleticism: 74 };
 }
 
-export function rateFromSeasonLines(lines: SeasonLine[], position: Position, age: number): PerformanceProfile {
+export function rateFromSeasonLines(lines: SeasonLine[], position: SourcePosition, age: number): PerformanceProfile {
   const ordered = [...lines].sort((left, right) => right.season - left.season);
   const current = ordered[0];
   if (!current) throw new Error("At least one season line is required to rate a player.");

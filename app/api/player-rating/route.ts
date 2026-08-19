@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { rateFromSeasonLines, type SeasonLine } from "@/lib/ratings";
-import type { Position } from "@/lib/types";
+import { rateFromSeasonLines, type SeasonLine, type SourcePosition } from "@/lib/ratings";
 
 export const runtime = "nodejs";
 const STATS_BASE = "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes";
-const positions = new Set<Position>(["PG", "SG", "SF", "PF", "C"]);
+const positions = new Set<SourcePosition>(["PG", "SG", "SF", "PF", "C", "G", "F"]);
 type StatsCategory = { name?: string; names?: string[]; statistics?: Array<{ season?: { year?: number }; stats?: string[] }> };
 const numberValue = (value: string | undefined) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
 
@@ -24,14 +23,14 @@ export async function GET(request: NextRequest) {
   const athleteId = request.nextUrl.searchParams.get("athleteId");
   const position = request.nextUrl.searchParams.get("position");
   const age = Number(request.nextUrl.searchParams.get("age"));
-  if (!athleteId || !/^[0-9]+$/.test(athleteId) || !position || !positions.has(position as Position) || !Number.isFinite(age)) return NextResponse.json({ error: "athleteId, position, and age are required." }, { status: 400 });
+  if (!athleteId || !/^[0-9]+$/.test(athleteId) || !position || !positions.has(position as SourcePosition) || !Number.isFinite(age)) return NextResponse.json({ error: "athleteId, position, and age are required." }, { status: 400 });
   try {
     const response = await fetch(`${STATS_BASE}/${athleteId}/stats`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
     if (!response.ok) throw new Error(`Player stats source returned ${response.status}.`);
     const data = await response.json() as { categories?: StatsCategory[] };
     const lines = parseLines(data.categories || []);
     if (!lines.length) return NextResponse.json({ error: "No usable season statistics were found." }, { status: 404 });
-    return NextResponse.json({ athleteId, profile: rateFromSeasonLines(lines, position as Position, age), lines }, { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600" } });
+    return NextResponse.json({ athleteId, profile: rateFromSeasonLines(lines, position as SourcePosition, age), lines }, { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600" } });
   } catch (error) {
     console.error("Player rating request failed", error);
     return NextResponse.json({ error: "Player rating is unavailable. Try again shortly." }, { status: 502 });
