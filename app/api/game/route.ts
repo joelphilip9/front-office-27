@@ -6,7 +6,13 @@ export const maxDuration = 15;
 
 const SOURCES: Record<League, { sport: string; league: string }> = {
   NBA: { sport: "basketball", league: "nba" },
+  WNBA: { sport: "basketball", league: "wnba" },
   MLB: { sport: "baseball", league: "mlb" },
+  NFL: { sport: "football", league: "nfl" },
+  NCAAF: { sport: "football", league: "college-football" },
+  NHL: { sport: "hockey", league: "nhl" },
+  MLS: { sport: "soccer", league: "usa.1" },
+  EPL: { sport: "soccer", league: "eng.1" },
 };
 
 type SummaryPayload = {
@@ -16,7 +22,7 @@ type SummaryPayload = {
 };
 
 function isLeague(value: string | null): value is League {
-  return value === "NBA" || value === "MLB";
+  return value === "NBA" || value === "WNBA" || value === "MLB" || value === "NFL" || value === "NCAAF" || value === "NHL" || value === "MLS" || value === "EPL";
 }
 
 export async function GET(request: NextRequest) {

@@ -1,4 +1,16 @@
-export type League = "NBA" | "MLB";
+export type League = "NBA" | "WNBA" | "MLB" | "NFL" | "NCAAF" | "NHL" | "MLS" | "EPL";
+export type Sport = "BASKETBALL" | "BASEBALL" | "FOOTBALL" | "HOCKEY" | "SOCCER";
+
+export const LEAGUE_META: Record<League, { sport: Sport; label: string; shortLabel: string }> = {
+  NBA: { sport: "BASKETBALL", label: "NBA", shortLabel: "NBA" },
+  WNBA: { sport: "BASKETBALL", label: "WNBA", shortLabel: "WNBA" },
+  MLB: { sport: "BASEBALL", label: "MLB", shortLabel: "MLB" },
+  NFL: { sport: "FOOTBALL", label: "NFL", shortLabel: "NFL" },
+  NCAAF: { sport: "FOOTBALL", label: "College Football", shortLabel: "NCAAF" },
+  NHL: { sport: "HOCKEY", label: "NHL", shortLabel: "NHL" },
+  MLS: { sport: "SOCCER", label: "MLS", shortLabel: "MLS" },
+  EPL: { sport: "SOCCER", label: "Premier League", shortLabel: "EPL" },
+};
 
 export type BookLine = {
   bookmaker: string;
@@ -31,6 +43,7 @@ export type SlateGame = {
   id: string;
   eventId: string;
   league: League;
+  sport: Sport;
   startTime: string;
   status: string;
   state: "pre" | "in" | "post";
@@ -52,6 +65,7 @@ export type ModelSignal = {
   marketProbability?: number;
   priceEdge?: number;
   volatility: "LOW" | "MEDIUM" | "HIGH";
+  dataGrade: "STRONG" | "PARTIAL" | "THIN";
   score: number;
   inputs: {
     homeWinRate?: number;
@@ -62,6 +76,8 @@ export type ModelSignal = {
     awayBackToBack: boolean;
     homeRoadLoad: number;
     awayRoadLoad: number;
+    injuryStatus: "not-connected" | "reported";
+    lineupStatus: "not-connected" | "confirmed";
   };
   caveat: string;
 };
@@ -72,6 +88,7 @@ export type SlateResponse = {
   games: SlateGame[];
   oddsStatus: "connected" | "not-configured" | "unavailable";
   sourceNote: string;
+  coverage: Array<{ league: League; sport: Sport; games: number }>;
 };
 
 export type GameDetail = {
