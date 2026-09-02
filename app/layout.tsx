@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Front Office 27",
-  description: "A basketball franchise simulation by Joel Philip.",
+  title: "Point Taken — Sports Intelligence",
+  description: "Evidence-led daily sports research by Joel Philip.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

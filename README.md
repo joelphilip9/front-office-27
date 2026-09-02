@@ -1,13 +1,20 @@
-# Front Office 27
+# Point Taken
 
-A browser-first basketball franchise simulation by Joel Philip.
+An evidence-led sports-intelligence board by Joel Philip.
 
-## Build order
+## What it does
 
-1. Player, roster, pick, and contract data model
-2. Explainable age-aware player projection engine
-3. Dated roster snapshot adapter
-4. Team, game, and season simulation
-5. Trades, draft, free agency, injuries, and long-term saves
+- Pulls the current NBA and MLB schedules/scores from ESPN's public scoreboard.
+- Optionally surfaces current moneylines, spreads, and totals from The Odds API when `ODDS_API_KEY` is set.
+- Gives each selected game a transparent market read rather than fabricated "locks."
+- Supports an evidence-limited analyst chat when `GEMINI_API_KEY` is configured.
 
-The simulation reports probabilities and ranges. It does not claim to predict the real NBA.
+## Environment variables
+
+```bash
+ODDS_API_KEY=your_free_tier_odds_provider_key
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Keys are server-side only. This product is research and information, not a guarantee of outcomes or betting advice.
