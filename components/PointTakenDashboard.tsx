@@ -1,417 +1,162 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import {
-  formatAmerican,
-  impliedProbability,
-  type SlateGame,
-  type SlateResponse,
-} from "@/lib/sports";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { formatAmerican, formatSpread, impliedProbability, type GameDetail, type League, type SlateGame, type SlateResponse } from "@/lib/sports";
 
 const BOARD_KEY = "point-taken-research-board";
-const starters = [
-  "What is the market pricing in?",
-  "What evidence is still missing?",
-  "What could change this read?",
-];
+const NOTES_KEY = "point-taken-game-notes";
+type Filter = "ALL" | League | "LIVE";
+type DetailTab = "snapshot" | "live" | "notes";
+
+function dateKey(offset: number) {
+  const value = new Date();
+  value.setDate(value.getDate() + offset);
+  return `${value.getFullYear()}${String(value.getMonth() + 1).padStart(2, "0")}${String(value.getDate()).padStart(2, "0")}`;
+}
+
+function dayLabel(offset: number) {
+  if (offset === 0) return "TODAY";
+  if (offset === -1) return "YESTERDAY";
+  if (offset === 1) return "TOMORROW";
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(new Date(Date.now() + offset * 86_400_000)).toUpperCase();
+}
 
 function localTime(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(value));
+  return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(value));
 }
 
-function matchup(game: SlateGame) {
-  return `${game.away.abbreviation} at ${game.home.abbreviation}`;
+function matchup(game: SlateGame) { return `${game.away.abbreviation} @ ${game.home.abbreviation}`; }
+
+function contextFor(game: SlateGame | null, detail: GameDetail | null) {
+  if (!game) return "No game selected.";
+  return [`${game.league}: ${game.away.name} (${game.away.record || "record unavailable"}) at ${game.home.name} (${game.home.record || "record unavailable"}).`, `State: ${game.status}. Venue: ${game.venue || "unavailable"}. Broadcast: ${game.broadcast || "unavailable"}.`, `Market snapshot: away ML ${formatAmerican(game.odds?.awayMoneyline)}, home ML ${formatAmerican(game.odds?.homeMoneyline)}, spread ${game.odds?.spread || "unavailable"}, total ${game.odds?.total || "unavailable"}.`, detail?.leaders.length ? `Live leaders: ${detail.leaders.map((leader) => `${leader.athlete} ${leader.value}`).join("; ")}.` : "No live leader data available."].join(" ");
 }
 
-function gameContext(game: SlateGame | null) {
-  if (!game) return "No game is selected.";
-
-  return [
-    `${game.league}: ${game.away.name} (${game.away.record || "record unavailable"}) at ${game.home.name} (${game.home.record || "record unavailable"}).`,
-    `Status: ${game.status}. Venue: ${game.venue || "unavailable"}.`,
-    `Market: away ML ${formatAmerican(game.odds?.awayMoneyline)}, home ML ${formatAmerican(game.odds?.homeMoneyline)}, spread ${game.odds?.spread || "unavailable"}, total ${game.odds?.total || "unavailable"}.`,
-  ].join(" ");
-}
-
-function evidenceScore(game: SlateGame) {
-  return (
-    (game.odds ? 45 : 0) +
-    (game.away.record && game.home.record ? 35 : 0) +
-    (game.venue ? 20 : 0)
-  );
+function statusTone(game: SlateGame) {
+  if (game.state === "in") return "bg-[#f36d43] text-white shadow-[0_0_16px_rgba(243,109,67,.4)]";
+  if (game.state === "post") return "bg-white/10 text-[#b8bbb1]";
+  return "bg-[#c9f56b] text-[#10150f]";
 }
 
 export default function PointTakenDashboard() {
   const [slate, setSlate] = useState<SlateResponse | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [filter, setFilter] = useState<Filter>("ALL");
+  const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [detail, setDetail] = useState<GameDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const [tab, setTab] = useState<DetailTab>("snapshot");
+  const [saved, setSaved] = useState<string[]>([]);
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [asking, setAsking] = useState(false);
-  const [leagueFilter, setLeagueFilter] = useState<"ALL" | "NBA" | "MLB">("ALL");
-  const [saved, setSaved] = useState<string[]>([]);
-  const [onlySaved, setOnlySaved] = useState(false);
 
-  async function refreshSlate() {
-    setLoading(true);
-    setError("");
-
+  const refreshSlate = useCallback(async () => {
+    setLoading(true); setError("");
     try {
-      const response = await fetch("/api/slate");
-      const data = (await response.json()) as SlateResponse & { error?: string };
-      if (!response.ok) throw new Error(data.error || "Could not refresh the live slate.");
-      setSlate(data);
-      setSelectedId((current) => current || data.games[0]?.id || "");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not refresh the live slate.");
-    } finally {
-      setLoading(false);
-    }
-  }
+      const response = await fetch(`/api/slate?date=${dateKey(offset)}`);
+      const data = await response.json() as SlateResponse & { error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not refresh the live board.");
+      setSlate(data); setSelectedId((current) => data.games.some((game) => game.id === current) ? current : data.games[0]?.id || ""); setLastRefresh(new Date());
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not refresh the live board."); }
+    finally { setLoading(false); }
+  }, [offset]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refreshSlate();
-      try {
-        const stored = JSON.parse(window.localStorage.getItem(BOARD_KEY) || "[]");
-        if (Array.isArray(stored)) setSaved(stored.filter((id): id is string => typeof id === "string"));
-      } catch {
-        // Saving a personal board is optional.
-      }
+      try { const value = JSON.parse(window.localStorage.getItem(BOARD_KEY) || "[]"); if (Array.isArray(value)) setSaved(value.filter((item): item is string => typeof item === "string")); } catch { /* Optional storage. */ }
+      try { const value = JSON.parse(window.localStorage.getItem(NOTES_KEY) || "{}"); if (value && typeof value === "object") setNotes(value as Record<string, string>); } catch { /* Optional storage. */ }
     }, 0);
-
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [refreshSlate]);
 
-  const selected = useMemo(
-    () => slate?.games.find((game) => game.id === selectedId) || slate?.games[0] || null,
-    [slate, selectedId],
-  );
+  const selected = useMemo(() => slate?.games.find((game) => game.id === selectedId) || slate?.games[0] || null, [selectedId, slate]);
+  const games = useMemo(() => (slate?.games || []).filter((game) => (filter === "ALL" || filter === game.league || (filter === "LIVE" && game.state === "in")) && `${game.home.name} ${game.away.name} ${game.home.abbreviation} ${game.away.abbreviation}`.toLowerCase().includes(query.toLowerCase().trim())), [filter, query, slate]);
+  const liveGames = useMemo(() => (slate?.games || []).filter((game) => game.state === "in"), [slate]);
 
-  const games = useMemo(
-    () =>
-      (slate?.games || []).filter(
-        (game) =>
-          (leagueFilter === "ALL" || game.league === leagueFilter) &&
-          (!onlySaved || saved.includes(game.id)),
-      ),
-    [leagueFilter, onlySaved, saved, slate],
-  );
-
-  const savedGames = useMemo(
-    () => (slate?.games || []).filter((game) => saved.includes(game.id)),
-    [saved, slate],
-  );
-
-  function toggleSaved(gameId: string) {
-    setSaved((current) => {
-      const next = current.includes(gameId)
-        ? current.filter((id) => id !== gameId)
-        : [...current, gameId];
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      if (!selected) { setDetail(null); setDetailLoading(false); return; }
+      setDetailLoading(true); setDetailError("");
       try {
-        window.localStorage.setItem(BOARD_KEY, JSON.stringify(next));
-      } catch {
-        // The live board still works when browser storage is disabled.
-      }
-      return next;
-    });
+        const response = await fetch(`/api/game?league=${selected.league}&eventId=${selected.eventId}`, { signal: controller.signal });
+        const data = await response.json() as GameDetail & { error?: string };
+        if (!response.ok) throw new Error(data.error || "Detail unavailable");
+        setDetail(data);
+      } catch (cause) { if (!controller.signal.aborted) { setDetail(null); setDetailError(cause instanceof Error ? cause.message : "Detail unavailable"); } }
+      finally { if (!controller.signal.aborted) setDetailLoading(false); }
+    }, 0);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [selected]);
+
+  function toggleSaved(id: string) {
+    setSaved((current) => { const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]; try { window.localStorage.setItem(BOARD_KEY, JSON.stringify(next)); } catch { /* Optional storage. */ } return next; });
+  }
+
+  function updateNote(value: string) {
+    if (!selected) return;
+    setNotes((current) => { const next = { ...current, [selected.id]: value }; try { window.localStorage.setItem(NOTES_KEY, JSON.stringify(next)); } catch { /* Optional storage. */ } return next; });
   }
 
   async function askAnalyst(event: FormEvent) {
-    event.preventDefault();
-    if (!question.trim() || asking || !selected) return;
-
-    setAsking(true);
-    setAnswer("");
+    event.preventDefault(); if (!selected || !question.trim() || asking) return;
+    setAsking(true); setAnswer("");
     try {
-      const response = await fetch("/api/analyst", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, context: gameContext(selected) }),
-      });
-      const data = (await response.json()) as { answer?: string; error?: string };
+      const response = await fetch("/api/analyst", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, context: contextFor(selected, detail) }) });
+      const data = await response.json() as { answer?: string; error?: string };
       if (!response.ok || !data.answer) throw new Error(data.error || "No analyst response.");
       setAnswer(data.answer);
-    } catch (cause) {
-      setAnswer(cause instanceof Error ? cause.message : "The analyst is unavailable.");
-    } finally {
-      setAsking(false);
-    }
+    } catch (cause) { setAnswer(cause instanceof Error ? cause.message : "The analyst is unavailable."); }
+    finally { setAsking(false); }
   }
 
-  const selectedScore = selected ? evidenceScore(selected) : 0;
+  return <main className="min-h-screen bg-[#0a0d0b] text-[#f3f4ef] selection:bg-[#d6ff75] selection:text-[#0a0d0b]">
+    <div className="pointer-events-none fixed inset-0 opacity-50 [background-image:linear-gradient(rgba(255,255,255,.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.025)_1px,transparent_1px)] [background-size:46px_46px]" />
+    <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_82%_-8%,rgba(197,242,101,.16),transparent_26%),radial-gradient(circle_at_0%_70%,rgba(239,109,67,.1),transparent_27%)]" />
+    <div className="relative mx-auto max-w-[1600px] px-4 py-4 sm:px-6 lg:px-8">
+      <header className="flex items-center justify-between border-b border-white/10 pb-4">
+        <a href="#board" className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-[#d6ff75] text-sm font-black tracking-[-.08em] text-[#0a0d0b] shadow-[0_0_34px_rgba(214,255,117,.22)]">PT</span><span><span className="block text-sm font-black tracking-[-.05em]">POINT TAKEN</span><span className="block text-[9px] font-bold tracking-[.2em] text-[#8e9588]">LIVE RESEARCH DESK</span></span></a>
+        <div className="flex items-center gap-3"><span className="hidden text-xs text-[#93998f] sm:block">Data first. Hype never.</span><button onClick={() => void refreshSlate()} className="border border-white/15 px-3 py-2 text-[10px] font-black tracking-[.13em] text-[#e7eadf] transition hover:border-[#d6ff75] hover:text-[#d6ff75] disabled:opacity-50" disabled={loading}>{loading ? "SYNCING" : "REFRESH"}</button></div>
+      </header>
 
-  return (
-    <main className="min-h-screen overflow-x-hidden bg-[#090d0b] text-[#f5f1e7]">
-      <div className="pointer-events-none fixed inset-0 opacity-70 [background-image:linear-gradient(rgba(255,255,255,.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.025)_1px,transparent_1px)] [background-size:52px_52px]" />
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_72%_2%,rgba(201,245,107,.14),transparent_24%),radial-gradient(circle_at_5%_64%,rgba(255,113,62,.09),transparent_27%)]" />
+      <section className="grid gap-5 py-7 xl:grid-cols-[1fr_360px] xl:py-9">
+        <div><p className="text-[10px] font-black tracking-[.22em] text-[#d6ff75]">TODAY&apos;S SPORTS RESEARCH</p><h1 className="mt-3 max-w-5xl text-[clamp(3.5rem,8vw,8.4rem)] font-black leading-[.77] tracking-[-.09em]">Read the board.<br /><span className="text-[#d6ff75]">Keep the receipt.</span></h1><p className="mt-6 max-w-xl text-sm leading-6 text-[#aeb5ab]">Live schedules, game state, market snapshots, and a private research workspace. Built to show what&apos;s known—and make gaps impossible to ignore.</p></div>
+        <aside className="border border-[#d6ff75]/35 bg-[#d6ff75] p-5 text-[#0a0d0b]"><p className="text-[10px] font-black tracking-[.18em]">DESK STATUS</p><div className="mt-5 grid grid-cols-3 border border-[#0a0d0b]/20"><Metric label="GAMES" value={loading ? "—" : String(slate?.games.length || 0)} /><Metric label="LIVE" value={String(liveGames.length)} /><Metric label="SAVED" value={String(saved.length)} /></div><p className="mt-5 text-lg font-black leading-5 tracking-[-.04em]">No locks. No guaranteed outcomes. Just the context you need before you decide anything.</p><p className="mt-4 text-xs leading-5 text-[#334212]">{lastRefresh ? `Last sync ${lastRefresh.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Connecting to live sources…"}</p></aside>
+      </section>
 
-      <div className="relative mx-auto max-w-[1580px] px-4 pb-10 pt-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-white/10 pb-4">
-          <a href="#top" className="group flex items-center gap-3" aria-label="Point Taken home">
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-[#c9f56b] text-sm font-black tracking-[-.08em] text-[#090d0b] shadow-[0_0_34px_rgba(201,245,107,.26)] transition group-hover:scale-105">
-              PT
-            </span>
-            <span>
-              <span className="block text-sm font-black tracking-[-.05em]">POINT TAKEN</span>
-              <span className="block text-[9px] font-bold tracking-[.2em] text-[#9b9f94]">THE RESEARCH BOARD</span>
-            </span>
-          </a>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setOnlySaved((value) => !value)}
-              className={`hidden border px-3 py-2 text-[10px] font-black tracking-[.14em] transition sm:block ${
-                onlySaved
-                  ? "border-[#c9f56b] bg-[#c9f56b] text-[#090d0b]"
-                  : "border-white/15 text-[#c7c9c0] hover:border-[#c9f56b] hover:text-[#c9f56b]"
-              }`}
-            >
-              RESEARCH BOARD · {saved.length}
-            </button>
-            <span className="hidden text-xs text-[#92968c] md:block">Numbers change. Receipts matter.</span>
-            <span className="h-2 w-2 rounded-full bg-[#c9f56b] shadow-[0_0_15px_#c9f56b]" />
-          </div>
-        </header>
-
-        <section id="top" className="grid gap-5 py-7 xl:grid-cols-[1fr_360px] xl:py-10">
-          <div className="max-w-5xl">
-            <p className="text-[10px] font-black tracking-[.22em] text-[#c9f56b]">LIVE SPORTS RESEARCH · MADE FOR DISCIPLINE</p>
-            <h1 className="mt-3 text-[clamp(3.8rem,9vw,8.8rem)] font-black leading-[.77] tracking-[-.085em]">
-              The game
-              <br />
-              <span className="text-[#c9f56b]">behind the number.</span>
-            </h1>
-            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm leading-6 text-[#adb0a6]">
-              <p className="max-w-xl">A live board for schedules, current market context, and the questions that keep a reaction from becoming a decision.</p>
-              <button onClick={() => void refreshSlate()} disabled={loading} className="font-black text-[#f5f1e7] underline decoration-[#c9f56b] decoration-2 underline-offset-4 hover:text-[#c9f56b] disabled:opacity-50">
-                {loading ? "Syncing the slate…" : "Refresh live board ↗"}
-              </button>
-            </div>
-          </div>
-
-          <aside className="border border-[#c9f56b]/40 bg-[#c9f56b] p-5 text-[#090d0b] shadow-[0_18px_70px_rgba(0,0,0,.24)]">
-            <p className="text-[10px] font-black tracking-[.18em]">THE POINT TAKEN STANDARD</p>
-            <p className="mt-4 max-w-xs text-2xl font-black leading-[.96] tracking-[-.055em]">No locks. No miracle claims. No pretending a price is a fact.</p>
-            <div className="mt-7 grid grid-cols-3 border border-[#090d0b]/20">
-              <HeroMetric label="ON BOARD" value={loading ? "—" : String(slate?.games.length || 0)} />
-              <HeroMetric label="MARKET" value={slate?.oddsStatus === "connected" ? "LIVE" : "WAIT"} />
-              <HeroMetric label="SAVED" value={String(saved.length)} />
-            </div>
-            <p className="mt-5 text-xs font-medium leading-5 text-[#24310e]">Point Taken is research, not a promise. Prices move; availability changes; your judgment stays yours.</p>
-          </aside>
+      <section id="board" className="grid gap-5 xl:grid-cols-[minmax(0,1.08fr)_minmax(390px,.92fr)]">
+        <section className="border border-white/10 bg-[#101511]/95">
+          <div className="border-b border-white/10 px-5 py-5 sm:px-6"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-[10px] font-black tracking-[.2em] text-[#d6ff75]">THE BOARD</p><p className="mt-2 text-sm text-[#949b92]">{slate ? `${games.length} matchup${games.length === 1 ? "" : "s"} · ${dayLabel(offset)}` : "Loading current board…"}</p></div><div className="flex items-center gap-2"><button onClick={() => setOffset((value) => Math.max(-7, value - 1))} className="grid h-8 w-8 place-items-center border border-white/10 text-[#c9cec3] hover:border-[#d6ff75]">←</button><span className="min-w-24 text-center text-[10px] font-black tracking-[.13em] text-[#d6ff75]">{dayLabel(offset)}</span><button onClick={() => setOffset((value) => Math.min(7, value + 1))} className="grid h-8 w-8 place-items-center border border-white/10 text-[#c9cec3] hover:border-[#d6ff75]">→</button></div></div>
+            <div className="mt-5 flex flex-col gap-3 sm:flex-row"><div className="flex border border-white/10 p-0.5">{(["ALL", "LIVE", "NBA", "MLB"] as const).map((item) => <button key={item} onClick={() => setFilter(item)} className={`px-3 py-1.5 text-[10px] font-black tracking-[.12em] transition ${filter === item ? "bg-[#d6ff75] text-[#0a0d0b]" : "text-[#8f968c] hover:text-white"}`}>{item}</button>)}</div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a team" className="min-w-0 flex-1 bg-[#0a0d0b] px-3 py-2 text-sm outline-none ring-1 ring-white/10 placeholder:text-[#687067] focus:ring-[#d6ff75]" /></div></div>
+          {error && <p className="m-5 border border-orange-300/25 bg-orange-300/10 p-4 text-sm text-orange-100">{error}</p>}
+          {!loading && !error && games.length === 0 && <div className="px-6 py-16"><p className="text-3xl font-black tracking-[-.06em]">Nothing on this board.</p><p className="mt-3 max-w-md text-sm leading-6 text-[#9ba298]">Try another day or remove the active filter. NBA and MLB schedules are supplied directly from the live source.</p></div>}
+          <div className="divide-y divide-white/10">{games.map((game) => { const active = selected?.id === game.id; const isSaved = saved.includes(game.id); return <article key={game.id} className={`grid grid-cols-[1fr_auto] transition ${active ? "bg-white/[.055]" : "hover:bg-white/[.025]"}`}><button onClick={() => { setSelectedId(game.id); setTab("snapshot"); setAnswer(""); }} className="min-w-0 px-5 py-5 text-left sm:px-6"><div className="flex items-start gap-3"><span className={`mt-0.5 rounded-full px-2 py-1 text-[9px] font-black tracking-[.12em] ${statusTone(game)}`}>{game.state === "in" ? "LIVE" : game.state === "post" ? "FINAL" : game.league}</span><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-3"><span className="truncate text-lg font-black tracking-[-.045em]">{matchup(game)}</span><span className="hidden text-xs font-bold text-[#c3c8bd] sm:block">{game.state === "in" || game.state === "post" ? `${game.away.score ?? "—"} – ${game.home.score ?? "—"}` : localTime(game.startTime)}</span></span><span className="mt-2 flex flex-wrap gap-x-2 text-[10px] font-bold tracking-[.1em] text-[#899087]"><span>{game.away.record || "RECORD PENDING"}</span><span>·</span><span>{game.home.record || "RECORD PENDING"}</span><span>·</span><span>{game.status}</span></span><span className="mt-3 flex flex-wrap gap-2 text-[10px] text-[#aeb5aa]"><span className="border border-white/10 px-2 py-1">ML {game.odds ? `${formatAmerican(game.odds.awayMoneyline)} / ${formatAmerican(game.odds.homeMoneyline)}` : "WAITING"}</span><span className="border border-white/10 px-2 py-1">{game.odds?.spread || "SPREAD —"}</span><span className="border border-white/10 px-2 py-1">{game.odds?.total || "TOTAL —"}</span></span></span></div></button><button aria-label={`${isSaved ? "Remove" : "Save"} ${matchup(game)}`} onClick={() => toggleSaved(game.id)} className={`mr-4 grid h-9 w-9 self-center place-items-center rounded-full border text-lg transition sm:mr-6 ${isSaved ? "border-[#d6ff75] bg-[#d6ff75] text-[#0a0d0b]" : "border-white/15 text-[#d6ff75] hover:border-[#d6ff75]"}`}>{isSaved ? "★" : "☆"}</button></article>; })}</div>
         </section>
 
-        <section className="grid gap-5 xl:grid-cols-[280px_minmax(0,1fr)_390px]">
-          <aside className="order-2 space-y-5 xl:order-1">
-            <section className="border border-white/10 bg-[#0f1511]/90 p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[10px] font-black tracking-[.18em] text-[#c9f56b]">YOUR BOARD</p>
-                  <p className="mt-2 text-sm leading-5 text-[#999d93]">The games you want to revisit. Stored only in this browser.</p>
-                </div>
-                <span className="grid h-8 min-w-8 place-items-center rounded-full border border-white/15 text-xs font-black">{saved.length}</span>
-              </div>
-              {savedGames.length > 0 ? (
-                <div className="mt-5 space-y-2">
-                  {savedGames.map((game) => (
-                    <button
-                      key={game.id}
-                      onClick={() => {
-                        setSelectedId(game.id);
-                        setOnlySaved(false);
-                        setAnswer("");
-                      }}
-                      className="group flex w-full items-center justify-between border border-white/10 px-3 py-3 text-left transition hover:border-[#c9f56b]"
-                    >
-                      <span>
-                        <span className="block text-sm font-bold">{matchup(game)}</span>
-                        <span className="mt-1 block text-[10px] text-[#8d9187]">{localTime(game.startTime)} · {game.league}</span>
-                      </span>
-                      <span className="text-[#c9f56b] transition group-hover:translate-x-0.5">↗</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-7 border-l-2 border-[#c9f56b] pl-3 text-sm leading-6 text-[#c6c8be]">Save a game from the live board. A short list beats a crowded one.</p>
-              )}
-            </section>
+        <aside className="border border-white/10 bg-[#101511]/95">
+          {selected ? <><div className="border-b border-white/10 p-5 sm:p-6"><div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-black tracking-[.2em] text-[#d6ff75]">MATCHUP WORKSPACE</p><h2 className="mt-3 text-3xl font-black tracking-[-.07em]">{matchup(selected)}</h2><p className="mt-2 text-xs leading-5 text-[#969d93]">{selected.venue || "Venue pending"}{selected.broadcast ? ` · ${selected.broadcast}` : ""}</p></div><button onClick={() => toggleSaved(selected.id)} className="grid h-9 w-9 place-items-center rounded-full border border-[#d6ff75] text-[#d6ff75]">{saved.includes(selected.id) ? "★" : "☆"}</button></div><div className="mt-5 grid grid-cols-2 gap-2"><TeamScore team={selected.away} label="AWAY" state={selected.state} /><TeamScore team={selected.home} label="HOME" state={selected.state} /></div></div>
+            <div className="flex border-b border-white/10 px-5 sm:px-6">{(["snapshot", "live", "notes"] as DetailTab[]).map((item) => <button key={item} onClick={() => setTab(item)} className={`border-b-2 px-3 py-4 text-[10px] font-black tracking-[.14em] transition ${tab === item ? "border-[#d6ff75] text-[#d6ff75]" : "border-transparent text-[#788076] hover:text-white"}`}>{item === "snapshot" ? "MARKET" : item === "live" ? "LIVE DATA" : "NOTES"}</button>)}</div>
+            <div className="p-5 sm:p-6">{tab === "snapshot" && <MarketView game={selected} oddsStatus={slate?.oddsStatus} />} {tab === "live" && <LiveView detail={detail} loading={detailLoading} error={detailError} />} {tab === "notes" && <NotesView value={notes[selected.id] || ""} onChange={updateNote} game={selected} />}</div>
+            <div className="border-t border-white/10 p-5 sm:p-6"><div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-black tracking-[.18em] text-[#d6ff75]">ASK THE RESEARCH DESK</p><p className="mt-1 text-xs leading-5 text-[#8f978d]">It will work from the selected live context and name uncertainty.</p></div><span className="text-xl text-[#d6ff75]">✦</span></div><div className="mt-4 flex flex-wrap gap-2">{["What is confirmed here?", "What is still missing?", "What could change this game?"].map((prompt) => <button key={prompt} onClick={() => setQuestion(prompt)} className="border border-white/10 px-2.5 py-2 text-[10px] text-[#b4baaf] transition hover:border-[#d6ff75] hover:text-[#d6ff75]">{prompt}</button>)}</div><form onSubmit={askAnalyst} className="mt-4 flex gap-2"><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a specific game question" disabled={asking} className="min-w-0 flex-1 bg-[#0a0d0b] px-3 py-3 text-sm outline-none ring-1 ring-white/10 placeholder:text-[#657064] focus:ring-[#d6ff75]" /><button disabled={!question.trim() || asking} className="bg-[#d6ff75] px-4 text-[10px] font-black tracking-[.12em] text-[#0a0d0b] disabled:opacity-40">{asking ? "READING" : "ASK"}</button></form>{answer && <div className="mt-4 border-l-2 border-[#d6ff75] bg-white/[.035] p-4 text-sm leading-6 text-[#d9ddd2]">{answer}</div>}<p className="mt-3 text-[10px] leading-5 text-[#71796f]">Gemini is optional and server-side. Point Taken does not give guarantees, locks, or stake sizes.</p></div></> : <div className="p-8 text-sm text-[#949b91]">Choose a matchup from the board to begin.</div>}
+        </aside>
+      </section>
 
-            <section className="border border-white/10 bg-[#0f1511]/90 p-5">
-              <p className="text-[10px] font-black tracking-[.18em] text-[#c9f56b]">SOURCE HEALTH</p>
-              <div className="mt-5 space-y-4">
-                <SourceRow label="Schedule & scores" state="LIVE" detail="ESPN scoreboard" />
-                <SourceRow label="Market snapshot" state={slate?.oddsStatus === "connected" ? "LIVE" : "OPTIONAL"} detail={slate?.oddsStatus === "connected" ? "Connected provider" : "Key not configured"} />
-                <SourceRow label="AI research" state="ON DEMAND" detail="Gemini, when configured" />
-              </div>
-              <p className="mt-5 border-t border-white/10 pt-4 text-[11px] leading-5 text-[#777d72]">{slate?.sourceNote || "Loading live source status…"}</p>
-            </section>
-          </aside>
-
-          <section className="order-1 border border-white/10 bg-[#0f1511]/90 xl:order-2">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 px-5 py-5 sm:px-6">
-              <div>
-                <p className="text-[10px] font-black tracking-[.2em] text-[#c9f56b]">THE LIVE BOARD</p>
-                <p className="mt-2 text-sm text-[#969a90]">
-                  {loading
-                    ? "Reading the current slate…"
-                    : slate
-                      ? `${games.length} game${games.length === 1 ? "" : "s"} shown · refreshed ${new Date(slate.generatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-                      : "Live data unavailable"}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <div className="flex border border-white/10 p-0.5">
-                  {(["ALL", "NBA", "MLB"] as const).map((league) => (
-                    <button key={league} onClick={() => setLeagueFilter(league)} className={`px-3 py-1.5 text-[10px] font-black tracking-[.12em] transition ${leagueFilter === league ? "bg-[#c9f56b] text-[#090d0b]" : "text-[#92968c] hover:text-[#f5f1e7]"}`}>
-                      {league}
-                    </button>
-                  ))}
-                </div>
-                <button onClick={() => setOnlySaved((value) => !value)} className={`border px-3 py-1.5 text-[10px] font-black tracking-[.12em] transition sm:hidden ${onlySaved ? "border-[#c9f56b] bg-[#c9f56b] text-[#090d0b]" : "border-white/15 text-[#c7c9c0]"}`}>
-                  SAVED · {saved.length}
-                </button>
-              </div>
-            </div>
-
-            {error && <p className="m-5 border border-orange-300/20 bg-orange-300/10 p-4 text-sm text-orange-100">{error}</p>}
-            {!loading && !error && slate?.games.length === 0 && (
-              <div className="px-6 py-16">
-                <p className="text-3xl font-black tracking-[-.05em]">A quiet board.</p>
-                <p className="mt-3 max-w-md text-sm leading-6 text-[#969a90]">There are no NBA or MLB games in the live schedule right now. The board will be here when the slate is.</p>
-              </div>
-            )}
-            {!loading && !error && slate && slate.games.length > 0 && games.length === 0 && (
-              <div className="px-6 py-16">
-                <p className="text-xl font-bold">Nothing matches this filter.</p>
-                <button onClick={() => { setOnlySaved(false); setLeagueFilter("ALL"); }} className="mt-3 text-sm font-black text-[#c9f56b] underline underline-offset-4">Show the full board</button>
-              </div>
-            )}
-
-            <div className="divide-y divide-white/10">
-              {games.map((game, index) => {
-                const active = selected?.id === game.id;
-                const isSaved = saved.includes(game.id);
-                return (
-                  <article key={game.id} className={`grid grid-cols-[1fr_auto] transition ${active ? "bg-[#c9f56b] text-[#090d0b]" : "hover:bg-white/[.035]"}`}>
-                    <button onClick={() => { setSelectedId(game.id); setAnswer(""); }} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 text-left sm:gap-5 sm:px-6">
-                      <span className="w-8 text-[10px] font-black tracking-[.12em] opacity-70">{String(index + 1).padStart(2, "0")}</span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-lg font-black tracking-[-.04em] sm:text-xl">{matchup(game)}</span>
-                        <span className="mt-1 flex flex-wrap gap-x-2 text-[10px] font-bold tracking-[.1em] opacity-65"><span>{game.league}</span><span>·</span><span>{localTime(game.startTime)}</span><span>·</span><span className="truncate">{game.status}</span></span>
-                      </span>
-                      <span className="hidden text-right sm:block">
-                        <span className="block text-xs font-black">{game.odds ? `${formatAmerican(game.odds.awayMoneyline)} / ${formatAmerican(game.odds.homeMoneyline)}` : "NO MARKET"}</span>
-                        <span className="mt-1 block text-[9px] font-bold tracking-[.12em] opacity-60">{game.odds?.bookmaker || "MARKET PENDING"}</span>
-                      </span>
-                    </button>
-                    <button aria-label={`${isSaved ? "Remove" : "Save"} ${matchup(game)}`} onClick={() => toggleSaved(game.id)} className="mr-4 grid h-9 w-9 self-center place-items-center rounded-full border border-current/20 text-lg transition hover:scale-105 sm:mr-6">
-                      {isSaved ? "★" : "☆"}
-                    </button>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          <aside className="order-3 border border-white/10 bg-[#0f1511]/90 p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-[10px] font-black tracking-[.2em] text-[#c9f56b]">FOCUS READ</p>
-                <p className="mt-2 text-sm text-[#969a90]">What is confirmed, and what still needs a receipt.</p>
-              </div>
-              {selected && <button onClick={() => toggleSaved(selected.id)} className="text-lg text-[#c9f56b]" aria-label={saved.includes(selected.id) ? "Remove selected game" : "Save selected game"}>{saved.includes(selected.id) ? "★" : "☆"}</button>}
-            </div>
-
-            {selected ? (
-              <>
-                <div className="mt-8 border-b border-white/10 pb-5">
-                  <p className="text-3xl font-black leading-[.9] tracking-[-.065em]">{selected.away.abbreviation}<span className="mx-2 text-[#6d7268]">at</span>{selected.home.abbreviation}</p>
-                  <p className="mt-3 text-xs leading-5 text-[#999d93]">{selected.venue || "Venue pending"}<br />{localTime(selected.startTime)} · {selected.status}</p>
-                </div>
-
-                <div className="mt-5 grid grid-cols-2 gap-2">
-                  {[
-                    [selected.away.abbreviation, selected.odds?.awayMoneyline],
-                    [selected.home.abbreviation, selected.odds?.homeMoneyline],
-                  ].map(([team, line]) => (
-                    <div key={String(team)} className="border border-white/10 bg-[#090d0b] p-4">
-                      <p className="text-[10px] font-black tracking-[.14em] text-[#8f9389]">{team} ML</p>
-                      <p className="mt-3 text-3xl font-black tracking-[-.06em]">{formatAmerican(line as number | undefined)}</p>
-                      <p className="mt-1 text-[10px] font-bold text-[#8f9389]">{typeof line === "number" ? `${impliedProbability(line)}% IMPLIED` : "LINE UNAVAILABLE"}</p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-5">
-                  <div className="flex items-baseline justify-between"><p className="text-[10px] font-black tracking-[.16em] text-[#c9f56b]">EVIDENCE QUALITY</p><p className="text-xs font-black">{selectedScore}/100</p></div>
-                  <div className="mt-2 h-1.5 bg-white/10"><div className="h-full bg-[#c9f56b] transition-all duration-500" style={{ width: `${selectedScore}%` }} /></div>
-                  <p className="mt-3 text-xs leading-5 text-[#aeb1a7]">This is coverage, not confidence: {selected.odds ? "market snapshot" : "no live market"}, {selected.away.record && selected.home.record ? "team records" : "records pending"}, and {selected.venue ? "venue details" : "venue pending"}.</p>
-                </div>
-
-                <div className="mt-5 border-l-2 border-[#c9f56b] bg-white/[.035] px-4 py-4">
-                  <p className="text-[10px] font-black tracking-[.16em] text-[#c9f56b]">THE CLEAN READ</p>
-                  <p className="mt-2 text-sm leading-6 text-[#d2d4ca]">{selected.odds ? `This board captured ${selected.odds.bookmaker || "a connected"} market snapshot. Treat it as a starting point, then check confirmed availability and the current price before acting.` : "The schedule is live, but there is no connected market snapshot. Do not fill the missing number with a guess."}</p>
-                </div>
-              </>
-            ) : (
-              <p className="mt-8 text-sm leading-6 text-[#999d93]">Choose a game from the live board to open its evidence card.</p>
-            )}
-          </aside>
-        </section>
-
-        <section className="mt-5 grid gap-5 xl:grid-cols-[.82fr_1.18fr]">
-          <aside className="border border-white/10 bg-[#f5f1e7] p-5 text-[#090d0b] sm:p-6">
-            <p className="text-[10px] font-black tracking-[.19em] text-[#517016]">MARKET DISCIPLINE</p>
-            <p className="mt-4 max-w-lg text-3xl font-black leading-[.94] tracking-[-.06em]">The best edge is often knowing what you cannot know yet.</p>
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              <div><span className="text-[10px] font-black tracking-[.12em] text-[#657054]">01</span><p className="mt-1 text-xs font-bold leading-5">Start with a verified price.</p></div>
-              <div><span className="text-[10px] font-black tracking-[.12em] text-[#657054]">02</span><p className="mt-1 text-xs font-bold leading-5">Look for evidence, not narratives.</p></div>
-              <div><span className="text-[10px] font-black tracking-[.12em] text-[#657054]">03</span><p className="mt-1 text-xs font-bold leading-5">Pass when the picture is incomplete.</p></div>
-            </div>
-          </aside>
-
-          <section className="border border-white/10 bg-[#0f1511]/90 p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-[10px] font-black tracking-[.2em] text-[#c9f56b]">ASK THE ANALYST</p>
-                <p className="mt-2 text-sm leading-5 text-[#999d93]">Pressure-test the selected game. It will name uncertainty instead of inventing certainty.</p>
-              </div>
-              <span className="grid h-9 w-9 place-items-center rounded-full border border-white/10 text-[#c9f56b]">✦</span>
-            </div>
-            <div className="mt-5 flex flex-wrap gap-2">
-              {starters.map((starter) => (
-                <button key={starter} onClick={() => setQuestion(starter)} disabled={!selected} className="border border-white/10 px-3 py-2 text-[11px] text-[#c6c9bf] transition hover:border-[#c9f56b] hover:text-[#c9f56b] disabled:opacity-40">
-                  {starter}
-                </button>
-              ))}
-            </div>
-            <form onSubmit={askAnalyst} className="mt-5 flex gap-2">
-              <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={selected ? `Ask about ${matchup(selected)}…` : "Choose a game first"} disabled={!selected || asking} className="min-w-0 flex-1 bg-[#090d0b] px-4 py-3.5 text-sm outline-none ring-1 ring-white/10 placeholder:text-[#6e7369] focus:ring-[#c9f56b] disabled:opacity-50" />
-              <button disabled={!selected || asking || !question.trim()} className="bg-[#c9f56b] px-5 text-[11px] font-black tracking-[.1em] text-[#090d0b] transition hover:bg-[#daf98d] disabled:opacity-40">{asking ? "READING" : "ASK"}</button>
-            </form>
-            {answer && <div className="mt-5 border-t border-white/10 pt-5 text-sm leading-7 text-[#d5d7cd]">{answer}</div>}
-            <p className="mt-4 text-[11px] leading-5 text-[#777d72]">Requires a server-side Gemini key. Information only—never a guarantee, lock, or stake-size call.</p>
-          </section>
-        </section>
-
-        <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5 text-[10px] font-bold tracking-[.12em] text-[#74796f]">
-          <span>POINT TAKEN · BUILT BY JOEL PHILIP</span>
-          <span>INFORMATION ONLY · IF BETTING STOPS BEING FUN, STEP AWAY.</span>
-        </footer>
-      </div>
-    </main>
-  );
+      <footer className="mt-6 flex flex-wrap justify-between gap-3 border-t border-white/10 pt-5 text-[10px] font-bold tracking-[.13em] text-[#71796f]"><span>POINT TAKEN · BUILT BY JOEL PHILIP</span><span>{slate?.sourceNote || "LIVE SOURCES LOADING"}</span></footer>
+    </div>
+  </main>;
 }
 
-function HeroMetric({ label, value }: { label: string; value: string }) {
-  return <div className="border-r border-[#090d0b]/20 px-2 py-3 text-center last:border-r-0"><p className="text-[8px] font-black tracking-[.14em] text-[#41560f]">{label}</p><p className="mt-1 text-sm font-black">{value}</p></div>;
-}
-
-function SourceRow({ label, state, detail }: { label: string; state: string; detail: string }) {
-  return <div className="flex items-start gap-3"><span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${state === "LIVE" ? "bg-[#c9f56b] shadow-[0_0_9px_#c9f56b]" : "bg-[#757a70]"}`} /><p className="min-w-0 text-xs leading-5"><span className="block font-bold text-[#d4d6cc]">{label} <span className="ml-1 text-[9px] tracking-[.12em] text-[#c9f56b]">{state}</span></span><span className="block text-[#777d72]">{detail}</span></p></div>;
-}
+function Metric({ label, value }: { label: string; value: string }) { return <div className="border-r border-[#0a0d0b]/20 px-2 py-3 text-center last:border-r-0"><p className="text-[8px] font-black tracking-[.15em] text-[#51651e]">{label}</p><p className="mt-1 text-lg font-black">{value}</p></div>; }
+function TeamScore({ team, label, state }: { team: SlateGame["home"]; label: string; state: SlateGame["state"] }) { return <div className="border border-white/10 bg-[#0a0d0b] p-3"><p className="text-[9px] font-black tracking-[.13em] text-[#7f877d]">{label}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-lg font-black tracking-[-.05em]">{team.abbreviation}</span><span className="text-2xl font-black">{state === "pre" ? "—" : team.score ?? "—"}</span></div><p className="mt-1 text-[10px] text-[#8e968b]">{team.record || "Record pending"}</p></div>; }
+function MarketView({ game, oddsStatus }: { game: SlateGame; oddsStatus?: SlateResponse["oddsStatus"] }) { const odds = game.odds; return <div><div className="flex items-baseline justify-between gap-3"><div><p className="text-[10px] font-black tracking-[.17em] text-[#d6ff75]">MARKET SNAPSHOT</p><p className="mt-2 text-xs leading-5 text-[#939b90]">Best available moneyline by side when multiple books are connected. This is a timestamped snapshot, not a recommendation.</p></div><span className="text-[10px] font-black text-[#7d857a]">{odds?.books.length ? `${odds.books.length} BOOK${odds.books.length === 1 ? "" : "S"}` : "—"}</span></div>{odds ? <><div className="mt-5 grid grid-cols-2 gap-2"><Price label={`${game.away.abbreviation} ML`} value={formatAmerican(odds.awayMoneyline)} note={typeof odds.awayMoneyline === "number" ? `${impliedProbability(odds.awayMoneyline)}% implied` : "Unavailable"} /><Price label={`${game.home.abbreviation} ML`} value={formatAmerican(odds.homeMoneyline)} note={typeof odds.homeMoneyline === "number" ? `${impliedProbability(odds.homeMoneyline)}% implied` : "Unavailable"} /><Price label="HOME SPREAD" value={odds.spread || "—"} note={odds.bookmaker || "Snapshot"} /><Price label="TOTAL" value={odds.total || "—"} note={odds.updatedAt ? `Updated ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(odds.updatedAt))}` : "Timestamp unavailable"} /></div><div className="mt-5 overflow-hidden border border-white/10"><div className="grid grid-cols-4 bg-white/[.035] px-3 py-2 text-[9px] font-black tracking-[.12em] text-[#7f877d]"><span>BOOK</span><span>AWAY ML</span><span>HOME ML</span><span>SPREAD</span></div>{odds.books.slice(0, 5).map((book) => <div key={book.bookmaker} className="grid grid-cols-4 border-t border-white/10 px-3 py-3 text-xs"><span className="truncate font-bold">{book.bookmaker}</span><span>{formatAmerican(book.awayMoneyline)}</span><span>{formatAmerican(book.homeMoneyline)}</span><span>{formatSpread(book.homeSpread)}</span></div>)}</div></> : <div className="mt-5 border border-dashed border-white/15 bg-white/[.02] p-5"><p className="text-sm font-bold">Market data is not connected.</p><p className="mt-2 text-xs leading-5 text-[#929a90]">{oddsStatus === "unavailable" ? "The optional odds source did not respond. Refresh later." : "The schedule and game data still work. Add a free The Odds API key in Vercel to unlock moneylines, spreads, totals, and book comparison."}</p></div>}</div>; }
+function Price({ label, value, note }: { label: string; value: string; note: string }) { return <div className="border border-white/10 bg-[#0a0d0b] p-3"><p className="text-[9px] font-black tracking-[.13em] text-[#838b81]">{label}</p><p className="mt-2 text-2xl font-black tracking-[-.06em]">{value}</p><p className="mt-1 text-[10px] text-[#7f877d]">{note}</p></div>; }
+function LiveView({ detail, loading, error }: { detail: GameDetail | null; loading: boolean; error: string }) { if (loading) return <p className="py-8 text-sm text-[#90988d]">Loading live game detail…</p>; if (error) return <p className="border border-orange-300/25 bg-orange-300/10 p-4 text-sm text-orange-100">{error}</p>; if (!detail) return <p className="py-8 text-sm text-[#90988d]">Live detail will appear when ESPN provides it.</p>; return <div className="space-y-6"><div><p className="text-[10px] font-black tracking-[.17em] text-[#d6ff75]">GAME DETAIL</p><p className="mt-2 text-xs text-[#91998e]">{detail.note}</p></div>{detail.leaders.length > 0 && <div><p className="text-[10px] font-black tracking-[.14em] text-[#7e867c]">LEADERS</p><div className="mt-3 grid gap-2 sm:grid-cols-2">{detail.leaders.slice(0, 6).map((leader) => <div key={`${leader.team}-${leader.title}`} className="border border-white/10 bg-[#0a0d0b] p-3"><p className="text-[9px] font-black tracking-[.13em] text-[#7f877d]">{leader.team.toUpperCase()} · {leader.title}</p><p className="mt-2 text-sm font-bold">{leader.athlete}</p><p className="mt-1 text-xs text-[#d6ff75]">{leader.value}</p></div>)}</div></div>}{detail.teamStats.length > 0 && <div><p className="text-[10px] font-black tracking-[.14em] text-[#7e867c]">TEAM STATS</p><div className="mt-3 overflow-hidden border border-white/10">{detail.teamStats.map((stat) => <div key={stat.name} className="grid grid-cols-[1fr_auto_1fr] border-b border-white/10 px-3 py-2 text-xs last:border-b-0"><span>{stat.away || "—"}</span><span className="px-4 text-center text-[#81897f]">{stat.name}</span><span className="text-right">{stat.home || "—"}</span></div>)}</div></div>}{detail.scoring.length > 0 && <div><p className="text-[10px] font-black tracking-[.14em] text-[#7e867c]">RECENT SCORING</p><div className="mt-3 space-y-2">{detail.scoring.slice(-6).map((play, index) => <div key={`${play.text}-${index}`} className="border-l-2 border-[#d6ff75] bg-white/[.025] px-3 py-2 text-xs"><span className="font-black text-[#d6ff75]">{play.team.toUpperCase()}</span><span className="mx-2 text-[#70786e]">{play.clock || ""}</span>{play.text}</div>)}</div></div>}</div>; }
+function NotesView({ value, onChange, game }: { value: string; onChange: (value: string) => void; game: SlateGame }) { return <div><p className="text-[10px] font-black tracking-[.17em] text-[#d6ff75]">PRIVATE RESEARCH NOTE</p><p className="mt-2 text-xs leading-5 text-[#91998e]">Keep a clean record of what you observed, what you&apos;re waiting on, and why. Stored only in this browser.</p><textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={`What matters in ${matchup(game)}?`} className="mt-5 min-h-44 w-full resize-y bg-[#0a0d0b] p-4 text-sm leading-6 outline-none ring-1 ring-white/10 placeholder:text-[#60685e] focus:ring-[#d6ff75]" /><p className="mt-2 text-[10px] text-[#788075]">Saved automatically on this device.</p></div>; }

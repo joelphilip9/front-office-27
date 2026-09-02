@@ -8,10 +8,11 @@ Created by Joel Philip.
 
 ## What it does
 
-- Builds a live NBA and MLB board from ESPN's public scoreboard.
-- Lets you filter the slate, focus a matchup, and save a private research board in your browser.
-- Shows current moneylines, spreads, totals, bookmaker, and implied probability when an optional odds source is connected.
-- Makes data coverage visible with source health and evidence-quality indicators instead of pretending missing information is certainty.
+- Builds a date-aware NBA and MLB board from ESPN's public scoreboard.
+- Filters current, live, NBA, MLB, and searched matchups; saved games and private notes stay in the browser.
+- Opens a live matchup workspace with game status, score, venue, broadcast context, leaders, team stats, and recent scoring where ESPN provides them.
+- Shows best-available moneylines by side plus a book-by-book spread/total comparison when the optional odds source is connected.
+- Displays whether market context is connected, unavailable, or not configured instead of filling gaps with made-up prices.
 - Includes an optional Gemini-powered analyst for question-led research on the selected game.
 - Uses responsive layouts designed for desktop, tablet, and phone—not just a scaled desktop dashboard.
 
@@ -52,7 +53,8 @@ Keep keys server-side in `.env.local` locally and Vercel environment variables i
 
 ```text
 app/page.tsx                 Application entry point
-app/api/slate/route.ts       Live schedule and optional odds aggregation
+app/api/slate/route.ts       Date-aware live schedule and optional odds aggregation
+app/api/game/route.ts        ESPN matchup detail: leaders, stats, and scoring
 app/api/analyst/route.ts     Guardrailed Gemini research endpoint
 components/PointTakenDashboard.tsx  Responsive research-board interface
 lib/sports.ts                Shared game and odds types
