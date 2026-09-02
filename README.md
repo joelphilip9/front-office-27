@@ -2,6 +2,8 @@
 
 An evidence-led sports-intelligence board by Joel Philip.
 
+Live: https://point-taken-joel.vercel.app
+
 ## What it does
 
 - Pulls the current NBA and MLB schedules/scores from ESPN's public scoreboard.
