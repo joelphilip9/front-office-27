@@ -1,17 +1,44 @@
 # Point Taken
 
-An evidence-led sports-intelligence board by Joel Philip.
+Evidence-led sports research for people who prefer a clean read to a loud prediction.
 
-Live: https://point-taken-joel.vercel.app
+**Live app:** https://point-taken-app.vercel.app
+
+Created by Joel Philip.
 
 ## What it does
 
-- Pulls the current NBA and MLB schedules/scores from ESPN's public scoreboard.
-- Optionally surfaces current moneylines, spreads, and totals from The Odds API when `ODDS_API_KEY` is set.
-- Gives each selected game a transparent market read rather than fabricated "locks."
-- Supports an evidence-limited analyst chat when `GEMINI_API_KEY` is configured.
+- Builds a live NBA and MLB board from ESPN's public scoreboard.
+- Lets you filter the slate, focus a matchup, and save a private research board in your browser.
+- Shows current moneylines, spreads, totals, bookmaker, and implied probability when an optional odds source is connected.
+- Makes data coverage visible with source health and evidence-quality indicators instead of pretending missing information is certainty.
+- Includes an optional Gemini-powered analyst for question-led research on the selected game.
+- Uses responsive layouts designed for desktop, tablet, and phone—not just a scaled desktop dashboard.
+
+## What it does not do
+
+Point Taken is not a sportsbook, a betting advisor, or a prediction guarantee. It does not place wagers, call anything a lock, or recommend stakes. Markets move and availability changes; verify current information before making any decision.
+
+## Stack
+
+- Next.js App Router, TypeScript, React, and Tailwind CSS
+- Vercel for hosting
+- ESPN public scoreboard for schedules and scores
+- The Odds API for optional market snapshots
+- Google AI Studio / Gemini Flash for the optional analyst
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000.
 
 ## Environment variables
+
+The live schedule works without keys. Add these only to enable the optional capabilities:
 
 ```bash
 ODDS_API_KEY=your_free_tier_odds_provider_key
@@ -19,4 +46,28 @@ GEMINI_API_KEY=your_google_ai_studio_key
 GEMINI_MODEL=gemini-2.5-flash
 ```
 
-Keys are server-side only. This product is research and information, not a guarantee of outcomes or betting advice.
+Keep keys server-side in `.env.local` locally and Vercel environment variables in production. Never expose them in browser code.
+
+## Repository map
+
+```text
+app/page.tsx                 Application entry point
+app/api/slate/route.ts       Live schedule and optional odds aggregation
+app/api/analyst/route.ts     Guardrailed Gemini research endpoint
+components/PointTakenDashboard.tsx  Responsive research-board interface
+lib/sports.ts                Shared game and odds types
+```
+
+## Roadmap
+
+- Add injury/status source links and clearer last-updated timestamps.
+- Add comparison views for saved games and market movement when a licensed source is connected.
+- Improve analyst citations and make data gaps easier to inspect.
+- Add optional accounts and shareable research boards only with clear privacy controls.
+
+## Development checks
+
+```bash
+npm run lint
+npm run build
+```
