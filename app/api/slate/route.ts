@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { BookLine, League, MarketOdds, SlateGame, SlateResponse } from "@/lib/sports";
+import { impliedProbability, type BookLine, type League, type MarketOdds, type ModelSignal, type SlateGame, type SlateResponse } from "@/lib/sports";
 
 export const runtime = "nodejs";
 export const maxDuration = 20;
@@ -13,6 +13,7 @@ type EspnCompetitor = { homeAway?: "home" | "away"; team?: { displayName?: strin
 type EspnEvent = { id?: string; date?: string; status?: { type?: { state?: "pre" | "in" | "post"; shortDetail?: string; detail?: string; completed?: boolean }; displayClock?: string; period?: number }; competitions?: Array<{ competitors?: EspnCompetitor[]; venue?: { fullName?: string }; broadcasts?: Array<{ names?: string[] }> }> };
 type OddsOutcome = { name?: string; price?: number; point?: number };
 type OddsEvent = { home_team?: string; away_team?: string; bookmakers?: Array<{ title?: string; last_update?: string; markets?: Array<{ key?: string; outcomes?: OddsOutcome[] }> }> };
+type HistoryGame = { league: League; startTime: string; home: string; away: string };
 
 function easternDate(offset = 0) {
   const value = new Date(Date.now() + offset * 86_400_000);
@@ -26,6 +27,55 @@ function validDate(value: string | null) {
   const target = Date.UTC(Number(value.slice(0, 4)), Number(value.slice(4, 6)) - 1, Number(value.slice(6, 8)));
   const current = Date.UTC(Number(today.slice(0, 4)), Number(today.slice(4, 6)) - 1, Number(today.slice(6, 8)));
   return Math.abs(target - current) <= 14 * 86_400_000 ? value : easternDate();
+}
+
+function dateBefore(date: string, days: number) {
+  const value = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8)) - days));
+  return `${value.getUTCFullYear()}${String(value.getUTCMonth() + 1).padStart(2, "0")}${String(value.getUTCDate()).padStart(2, "0")}`;
+}
+
+function recordRate(record?: string) {
+  const match = record?.match(/(\d+)\s*-\s*(\d+)/);
+  if (!match) return undefined;
+  const wins = Number(match[1]); const losses = Number(match[2]);
+  return wins + losses ? wins / (wins + losses) : undefined;
+}
+
+function historyFrom(source: (typeof LEAGUES)[number], payload: { events?: EspnEvent[] }): HistoryGame[] {
+  return (payload.events || []).flatMap((event): HistoryGame[] => {
+    const competitors = event.competitions?.[0]?.competitors || [];
+    const home = competitors.find((team) => team.homeAway === "home")?.team?.displayName;
+    const away = competitors.find((team) => team.homeAway === "away")?.team?.displayName;
+    return event.date && home && away ? [{ league: source.key, startTime: event.date, home, away }] : [];
+  });
+}
+
+function scheduleLoad(team: string, league: League, gameStart: string, history: HistoryGame[]) {
+  const start = new Date(gameStart).getTime();
+  const prior = history.filter((game) => game.league === league && (game.home === team || game.away === team) && new Date(game.startTime).getTime() < start).sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+  const last = prior[0];
+  const restDays = last ? Math.max(0, Math.floor((start - new Date(last.startTime).getTime()) / 86_400_000) - 1) : undefined;
+  const lastThree = prior.slice(0, 3);
+  return { restDays, backToBack: restDays === 0, roadLoad: lastThree.filter((game) => game.away === team).length };
+}
+
+function modelFor(game: SlateGame, history: HistoryGame[]): ModelSignal {
+  const homeRate = recordRate(game.home.record); const awayRate = recordRate(game.away.record);
+  const homeLoad = scheduleLoad(game.home.name, game.league, game.startTime, history);
+  const awayLoad = scheduleLoad(game.away.name, game.league, game.startTime, history);
+  const rest = (load: ReturnType<typeof scheduleLoad>) => Math.min(load.restDays ?? 1, 4) * 0.008;
+  const fatigue = (load: ReturnType<typeof scheduleLoad>) => (load.backToBack ? 0.04 : 0) + load.roadLoad * 0.011;
+  const homeRating = ((homeRate ?? 0.5) - 0.5) * 1.3 + 0.045 + rest(homeLoad) - fatigue(homeLoad);
+  const awayRating = ((awayRate ?? 0.5) - 0.5) * 1.3 + rest(awayLoad) - fatigue(awayLoad);
+  const homeProbability = Math.round((1 / (1 + Math.exp(-(homeRating - awayRating) * 3.15))) * 1000) / 10;
+  const side = homeProbability >= 50 ? "home" : "away";
+  const probability = side === "home" ? homeProbability : Math.round((100 - homeProbability) * 10) / 10;
+  const price = side === "home" ? game.odds?.homeMoneyline : game.odds?.awayMoneyline;
+  const marketProbability = typeof price === "number" ? impliedProbability(price) : undefined;
+  const priceEdge = marketProbability === undefined ? undefined : Math.round((probability - marketProbability) * 10) / 10;
+  const score = (homeRate !== undefined && awayRate !== undefined ? 35 : 0) + 30 + (game.odds ? 20 : 0) + (game.state === "pre" ? 15 : 5);
+  const volatility = score >= 80 && probability >= 62 && !homeLoad.backToBack && !awayLoad.backToBack ? "LOW" : probability >= 56 ? "MEDIUM" : "HIGH";
+  return { side, team: side === "home" ? game.home.name : game.away.name, winProbability: probability, marketProbability, priceEdge, volatility, score, inputs: { homeWinRate: homeRate, awayWinRate: awayRate, homeRestDays: homeLoad.restDays, awayRestDays: awayLoad.restDays, homeBackToBack: homeLoad.backToBack, awayBackToBack: awayLoad.backToBack, homeRoadLoad: homeLoad.roadLoad, awayRoadLoad: awayLoad.roadLoad }, caveat: "Transparent baseline model: record strength, home context, rest, back-to-back status, and recent road load. Injuries, confirmed lineups, travel distance, and market movement are not yet connected." };
 }
 
 function marketBooks(event: OddsEvent, homeName: string, awayName: string) {
@@ -75,6 +125,11 @@ export async function GET(request: NextRequest) {
       return toGames(source, await response.json() as { events?: EspnEvent[] });
     }));
     const games = scoreboards.flat().sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+    const historyPayloads = await Promise.all(LEAGUES.flatMap((source) => Array.from({ length: 7 }, async (_, index) => {
+      const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${source.sport}/${source.league}/scoreboard?dates=${dateBefore(date, index + 1)}`, { next: { revalidate: 900 }, signal: AbortSignal.timeout(8_000) });
+      return response.ok ? historyFrom(source, await response.json() as { events?: EspnEvent[] }) : [] as HistoryGame[];
+    })));
+    const history = historyPayloads.flat();
     let oddsStatus: SlateResponse["oddsStatus"] = "not-configured";
     if (process.env.ODDS_API_KEY) {
       try {
@@ -91,6 +146,7 @@ export async function GET(request: NextRequest) {
         oddsStatus = "connected";
       } catch { oddsStatus = "unavailable"; }
     }
+    for (const game of games) game.model = modelFor(game, history);
     return NextResponse.json({ generatedAt: new Date().toISOString(), date, games, oddsStatus, sourceNote: "Scores, game status, broadcasts, leaders, and team stats: ESPN public endpoints. Market prices: optional The Odds API snapshot." } satisfies SlateResponse, { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" } });
   } catch {
     return NextResponse.json({ error: "The live slate is temporarily unavailable." }, { status: 502 });

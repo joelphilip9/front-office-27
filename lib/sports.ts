@@ -42,6 +42,28 @@ export type SlateGame = {
   venue?: string;
   broadcast?: string;
   odds?: MarketOdds;
+  model?: ModelSignal;
+};
+
+export type ModelSignal = {
+  side: "home" | "away";
+  team: string;
+  winProbability: number;
+  marketProbability?: number;
+  priceEdge?: number;
+  volatility: "LOW" | "MEDIUM" | "HIGH";
+  score: number;
+  inputs: {
+    homeWinRate?: number;
+    awayWinRate?: number;
+    homeRestDays?: number;
+    awayRestDays?: number;
+    homeBackToBack: boolean;
+    awayBackToBack: boolean;
+    homeRoadLoad: number;
+    awayRoadLoad: number;
+  };
+  caveat: string;
 };
 
 export type SlateResponse = {

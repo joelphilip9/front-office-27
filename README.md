@@ -12,6 +12,7 @@ Created by Joel Philip.
 - Filters current, live, NBA, MLB, and searched matchups; saved games and private notes stay in the browser.
 - Opens a live matchup workspace with game status, score, venue, broadcast context, leaders, team stats, and recent scoring where ESPN provides them.
 - Shows best-available moneylines by side plus a book-by-book spread/total comparison when the optional odds source is connected.
+- Calculates a transparent daily baseline model from record strength, home context, rest days, back-to-backs, and recent road load; it shows its probability, market comparison, input score, and volatility tier for every matchup.
 - Displays whether market context is connected, unavailable, or not configured instead of filling gaps with made-up prices.
 - Includes an optional Gemini-powered analyst for question-led research on the selected game.
 - Uses responsive layouts designed for desktop, tablet, and phone—not just a scaled desktop dashboard.
@@ -19,6 +20,8 @@ Created by Joel Philip.
 ## What it does not do
 
 Point Taken is not a sportsbook, a betting advisor, or a prediction guarantee. It does not place wagers, call anything a lock, or recommend stakes. Markets move and availability changes; verify current information before making any decision.
+
+The current model deliberately excludes injuries, confirmed lineups, travel distance, matchup history, and market movement unless a reliable live source is connected. It labels those limits beside every model read rather than implying a complete forecast.
 
 ## Stack
 
@@ -63,7 +66,8 @@ lib/sports.ts                Shared game and odds types
 ## Roadmap
 
 - Add injury/status source links and clearer last-updated timestamps.
-- Add comparison views for saved games and market movement when a licensed source is connected.
+- Add a reliable injury/status feed and confirmed-lineup inputs before those factors affect the model.
+- Add comparison views for saved games, line movement, and backtests when licensed historical data is connected.
 - Improve analyst citations and make data gaps easier to inspect.
 - Add optional accounts and shareable research boards only with clear privacy controls.
 
